@@ -1,0 +1,149 @@
+#!/bin/bash
+# ------------------------------------------------------------------
+# plymouth-theme-geeko-setup
+#
+# Prepares the "geeko" Plymouth theme for this machine:
+#  1. gets the openSUSE Geeko logo (downloaded from the official
+#     openSUSE/artwork repository, or a local SVG with --logo);
+#  2. renders every image at its exact size for the screen's native
+#     resolution (Plymouth's own image scaling leaves jagged edges);
+#  3. selects the theme and rebuilds the initrd, where Plymouth runs.
+#
+# The logo is not shipped in the package: openSUSE logos are
+# "all rights reserved" and must not be redistributed.
+# ------------------------------------------------------------------
+set -euo pipefail
+
+THEME=geeko
+THEME_DIR=${GEEKO_THEME_DIR:-/usr/share/plymouth/themes/geeko}
+LOGO_URL="https://raw.githubusercontent.com/openSUSE/artwork/master/logos/official/geeko-color.svg"
+
+usage() {
+    cat << EOF
+Usage: plymouth-theme-geeko-setup [options]
+
+Renders the theme images for this screen, selects the "geeko" theme and
+rebuilds the initrd. Run it again after changing the internal screen.
+
+Options:
+  --screen WxH      render for this resolution instead of the detected one
+  --logo FILE       use a local SVG logo instead of downloading it
+  --logo-url URL    download the logo from another URL
+  --no-activate     render the images only, keep the current theme and initrd
+  --rebuild-initrd  only rebuild the initrd (used by the RPM scriptlets)
+  -h, --help        show this help
+EOF
+}
+
+die() { echo "plymouth-theme-geeko-setup: $*" >&2; exit 1; }
+
+# need <command>... : stop with a clear message if a command is missing
+need() {
+    local cmd
+    for cmd in "$@"; do
+        command -v "$cmd" > /dev/null || die "'$cmd' not found (is the package installed correctly?)"
+    done
+}
+
+# Rebuild the initrd. With systemd-boot or grub2-bls, the initrds used at
+# boot live on the EFI partition and are managed by sdbootutil:
+# dracut --regenerate-all would not update them.
+rebuild_initrd() {
+    local loader
+    loader=$(sed -n 's/^LOADER_TYPE="\(.*\)"/\1/p' /etc/sysconfig/bootloader 2> /dev/null || true)
+    echo "Rebuilding the initrd (loader: ${loader:-unknown})..."
+    case "$loader" in
+        systemd-boot | grub2-bls) sdbootutil mkinitrd ;;
+        *) dracut --force --regenerate-all ;;
+    esac
+}
+
+# Native resolution of the first connected screen, as "W H"
+detect_screen() {
+    local status mode
+    for status in /sys/class/drm/card*-*/status; do
+        [ -e "$status" ] && [ "$(cat "$status")" = connected ] || continue
+        mode=$(head -n 1 "${status%/status}/modes" 2> /dev/null || true)
+        if [[ "$mode" =~ ^([0-9]+)x([0-9]+) ]]; then
+            echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+            return 0
+        fi
+    done
+    echo "1920 1080"
+}
+
+# rect <file.png> <width> <height> <radius> <fill> [stroke]
+rect() {
+    local out=$1 w=$2 h=$3 r=$4 fill=$5 stroke=${6:-} attrs="" inset=0
+    if [ -n "$stroke" ]; then
+        attrs="stroke=\"$stroke\" stroke-width=\"2\""
+        inset=1
+    fi
+    printf '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><rect x="%d" y="%d" width="%d" height="%d" rx="%d" fill="%s" %s/></svg>\n' \
+        "$w" "$h" "$inset" "$inset" "$((w - inset * 2))" "$((h - inset * 2))" "$r" "$fill" "$attrs" |
+        rsvg-convert -o "$out"
+}
+
+screen="" logo_file="" activate=true
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --screen) screen=${2:?--screen needs WxH}; shift ;;
+        --logo) logo_file=${2:?--logo needs a file}; shift ;;
+        --logo-url) LOGO_URL=${2:?--logo-url needs a URL}; shift ;;
+        --no-activate) activate=false ;;
+        --rebuild-initrd) [ "$(id -u)" -eq 0 ] || die "must be run as root"; rebuild_initrd; exit 0 ;;
+        -h | --help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+[ "$(id -u)" -eq 0 ] || [ -n "${GEEKO_THEME_DIR:-}" ] || die "must be run as root (sudo)"
+need rsvg-convert
+[ -n "$logo_file" ] || need curl
+[ "$activate" = false ] || need plymouth-set-default-theme
+[ -f "$THEME_DIR/$THEME.script" ] || die "theme not found in $THEME_DIR"
+
+# --- Resolution ---------------------------------------------------------
+if [ -n "$screen" ]; then
+    [[ "$screen" =~ ^([0-9]+)x([0-9]+)$ ]] || die "--screen expects WxH, e.g. 1920x1200"
+    screen_w=${BASH_REMATCH[1]} screen_h=${BASH_REMATCH[2]}
+else
+    read -r screen_w screen_h < <(detect_screen)
+fi
+echo "Rendering for ${screen_w}x${screen_h}"
+
+# Same geometry as geeko.script
+logo_w=$((screen_w * 22 / 100))
+bar_h=$((screen_h * 6 / 1000)); [ "$bar_h" -lt 4 ] && bar_h=4
+entry_h=$((screen_h * 4 / 100))
+bullet=$((entry_h * 35 / 100))
+
+# --- Logo -----------------------------------------------------------------
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [ -n "$logo_file" ]; then
+    cp "$logo_file" "$tmp/logo.svg"
+else
+    curl -fsSL "$LOGO_URL" -o "$tmp/logo.svg" || die "cannot download the logo from $LOGO_URL (use --logo FILE offline)"
+fi
+
+# --- Images ---------------------------------------------------------------
+rsvg-convert -w "$logo_w" "$tmp/logo.svg" -o "$tmp/logo.png"
+rect "$tmp/progress_box.png" "$logo_w" "$bar_h" "$((bar_h / 2))" "#2b2b2b"
+rect "$tmp/progress_bar.png" "$logo_w" "$bar_h" "$((bar_h / 2))" "#73ba25"
+rect "$tmp/entry.png" "$logo_w" "$entry_h" 8 "#1a1a1a" "#3a3a3a"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><circle cx="50%%" cy="50%%" r="30%%" fill="#d0d0d0"/></svg>\n' \
+    "$bullet" "$bullet" | rsvg-convert -o "$tmp/bullet.png"
+
+# These files are declared as %ghost in the RPM: the package owns them
+# (removed on uninstall) without shipping their content.
+install -m 644 "$tmp"/logo.svg "$tmp"/*.png "$THEME_DIR/"
+echo "Images installed in $THEME_DIR"
+
+# --- Activation -------------------------------------------------------------
+if [ "$activate" = true ]; then
+    plymouth-set-default-theme "$THEME"
+    rebuild_initrd
+    echo "Done: the \"$THEME\" theme is active from the next boot."
+fi

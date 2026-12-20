@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Geeko
+Description=openSUSE Geeko on a black background with a progress bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/geeko
+ScriptFile=/usr/share/plymouth/themes/geeko/geeko.script
