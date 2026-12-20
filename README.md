@@ -67,6 +67,8 @@ theme and rebuilds the initrd before removing its files.
 | `src/plymouth-theme-geeko-setup` | Setup command: logo, images, activation, initrd |
 | `Makefile` | `make install DESTDIR=...` used by the RPM build |
 | `packaging/plymouth-theme-geeko.spec` | RPM recipe, built on OBS |
+| `packaging/plymouth-theme-geeko.changes` | Package changelog (OBS format) |
+| `packaging/_service` | Downloads the release tarball from GitHub into the OBS package |
 
 ## License
 

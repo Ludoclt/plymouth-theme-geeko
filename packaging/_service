@@ -1,0 +1,4 @@
+<services>
+  <!-- Fetches Source0 (the GitHub tag tarball) locally: osc service manualrun -->
+  <service name="download_files" mode="manual" />
+</services>

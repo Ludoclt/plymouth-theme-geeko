@@ -17,8 +17,10 @@ Release:        0
 Summary:        Plymouth boot splash with the openSUSE Geeko and a progress bar
 License:        MIT
 URL:            https://github.com/Ludoclt/plymouth-theme-geeko
-Source0:        %{name}-%{version}.tar.gz
+Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 BuildRequires:  make
+# Owns /usr/share/plymouth/themes, the parent of the theme directory.
+BuildRequires:  plymouth
 Requires:       curl
 Requires:       plymouth
 Requires:       plymouth-plugin-label
